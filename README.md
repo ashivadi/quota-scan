@@ -57,10 +57,23 @@ Only some usage types, or only some regions:
 ./quota_scan.sh --regions "us-east-1 us-east-2" --usage 'training job'
 ```
 
-EC2 vCPU quotas (`--match` replaces the built-in name matcher; `--usage` filters on top of it):
+EC2 family quotas plus the vCPU quotas of that family (Running On-Demand, All Spot). No regex needed:
 
 ```bash
-./quota_scan.sh --type p6-b300.48xlarge --match 'On-Demand P ' --regions us-east-2
+./quota_scan.sh --type p5en.48xlarge --regions "us-east-2 us-west-2"
+```
+
+Only the vCPU quota of that family:
+
+```bash
+./quota_scan.sh --type p5en.48xlarge --usage 'On-Demand' --regions us-east-2
+```
+
+`--type` is always applied. `--match` only ADDS extra quota names on top, so keep it narrow
+(a pattern like `'Capacity Block'` adds the Capacity Block quotas of every family):
+
+```bash
+./quota_scan.sh --type p5en.48xlarge --match 'Dedicated' --usage 'p5en' --regions us-east-2
 ```
 
 ## Check the status of requests
@@ -104,9 +117,9 @@ withdrawn from the CLI.
 | Short | Long | Meaning |
 |---|---|---|
 | `-p` | `--profile` | AWS CLI profile (default `default`) |
-| `-t` | `--type` | `ml.*` (SageMaker) or an EC2 type such as `p6-b300.48xlarge` (default `ml.g7e.48xlarge`) |
+| `-t` | `--type` | `ml.*` (SageMaker) or an EC2 type such as `p5en.48xlarge`; always applied (default `ml.g7e.48xlarge`) |
 | `-u` | `--usage` | regex on the quota name, e.g. `'endpoint\|training job'`, `'blocks'` |
-| `-m` | `--match` | replace the built-in quota-name matcher (case-insensitive regex) |
+| `-m` | `--match` | extra quota names to include on top of what `--type` selects (case-insensitive regex) |
 | `-s` | `--service` | override the service code (`sagemaker` or `ec2`) |
 | `-r` | `--regions` | space-separated regions (default: all enabled) |
 | `-v` | `--value` | desired quota value; a dry run unless `--apply` |

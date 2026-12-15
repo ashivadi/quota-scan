@@ -7,7 +7,7 @@
 # OPTIONS (short | long)
 #   -p | --profile <name>     AWS CLI profile (default: "default"; always passed explicitly, never AWS_PROFILE)
 #   -t | --type <type>        ml.g7e.48xlarge (SageMaker) or p6-b300.48xlarge / trn2.3xlarge (EC2) (default: ml.g7e.48xlarge)
-#   -m | --match <regex>      override the quota-name matcher (case-insensitive), e.g. 'On-Demand P ' for EC2 vCPU quotas
+#   -m | --match <regex>      EXTRA quota names to include on top of what --type selects (case-insensitive regex)
 #   -s | --service <code>     override the service code (sagemaker | ec2)
 #   -u | --usage <regex>      only quotas whose name matches, e.g. 'endpoint|training job' (default: all)
 #   -r | --regions "<list>"   space separated regions (default: all enabled regions)
@@ -22,7 +22,9 @@
 #   ./quota_scan.sh --profile trainiumpoc --type ml.p5.48xlarge               # another SageMaker instance type
 #   ./quota_scan.sh --type p6-b300.48xlarge --usage 'blocks' --value 1 --jobs 10 --check   # EC2: Capacity Block quota status
 #   ./quota_scan.sh --type p6-b300.48xlarge --usage 'blocks' --regions us-east-2 --value 1 # EC2: dry run of an increase
-#   ./quota_scan.sh --type p6-b300.48xlarge --match 'On-Demand P ' --regions us-east-2     # EC2: the P vCPU quota instead
+#   ./quota_scan.sh --type p5en.48xlarge --regions us-east-2                  # EC2: family quotas + the P vCPU quotas (On-Demand, Spot)
+#   ./quota_scan.sh --type p5en.48xlarge --usage 'On-Demand' --regions us-east-2   # EC2: only the vCPU quota
+#   ./quota_scan.sh --type p5en.48xlarge --match 'Dedicated' --usage 'p5en' ...    # --match ADDS names; --type always applies
 #   ./quota_scan.sh --usage 'endpoint|training job' --jobs 10                 # only some usage types
 #   ./quota_scan.sh --regions "us-east-1 us-east-2" --usage 'training job'    # only some regions
 #   ./quota_scan.sh --regions us-east-2 --usage 'training job' --value 1      # DRY RUN: show what would be requested
@@ -40,7 +42,10 @@
 # Capacity Blocks per account" (family = text before the dot, whole word, case-insensitive). Regions that
 # really offer the type come from ec2 describe-instance-type-offerings and are listed at the end; regions
 # that do not offer it are still shown if they have quotas. Capacity Block quotas are separate from the
-# vCPU quotas ("Running On-Demand P instances"), use --match for those.
+# vCPU quotas ("Running On-Demand P instances", "All P Spot Instance Requests"); those are named after a
+# letter group, so for EC2 the leading letters of the family (p5en -> P, g7e -> G, trn2 -> Trn) are matched
+# in the "Running On-Demand ..." and "All ... Spot ..." quotas too. --type is ALWAYS applied; --match only adds
+# more names (it never replaces or widens what --type selects, so keep it narrow).
 #
 # RULES: a request is skipped when the quota is already >= the value, is not adjustable, or a request
 # for >= that value is already pending. Increase requests are free but large values create AWS Support
@@ -53,7 +58,7 @@
 # ---------------------------------------------------------------------------
 set -euo pipefail
 PROFILE=${PROFILE:-default}; TYPE=${TYPE:-ml.g7e.48xlarge}; USAGE=${USAGE:-.}; SERVICE=${SERVICE:-}
-REGIONS=''; WANT=''; MATCH=''; APPLY=0; CHECK=0; JOBS=${JOBS:-10}
+REGIONS=''; WANT=''; MATCH=${MATCH:-}; APPLY=0; CHECK=0; JOBS=${JOBS:-10}
 case "${1:-}" in __worker) MODE=worker; shift;; __check) MODE=check; shift;; *) MODE=main;; esac
 
 if [ $MODE = main ]; then
@@ -94,9 +99,13 @@ fi
 
 # Quota-name matcher: --match wins; SageMaker = literal instance type; EC2 = family as a whole word.
 FAM=${TYPE%%.*}
-if [ -n "$MATCH" ]; then NAMERE=$MATCH
-elif [ "$SERVICE" = sagemaker ]; then NAMERE=$(printf '%s' "$TYPE" | sed 's/[.]/[.]/g')
-else NAMERE="(^|[^A-Za-z0-9])$FAM([^A-Za-z0-9]|\$)"; fi
+if [ "$SERVICE" = sagemaker ]; then NAMERE=$(printf '%s' "$TYPE" | sed 's/[.]/[.]/g')
+else
+  LET=$(printf '%s' "$FAM" | sed 's/[^A-Za-z].*//')   # leading letters: p5en -> p, trn2 -> trn, g7e -> g
+  W="(^|[^A-Za-z0-9])"; E="([^A-Za-z0-9]|\$)"
+  NAMERE="$W$FAM$E|^(Running On-Demand|All).*$W$LET$E"
+fi
+[ -n "$MATCH" ] && NAMERE="($NAMERE)|($MATCH)"
 export NAMERE
 if [ $MODE = worker ]; then
   # Prints "region|name|code|value|adjustable|latest_status/desired" for each matching quota in $1,
